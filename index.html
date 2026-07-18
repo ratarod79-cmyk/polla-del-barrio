@@ -163,6 +163,32 @@
   .spinner { width: 30px; height: 30px; border: 3px solid var(--line); border-top-color: var(--red); border-radius: 50%; animation: spin 0.8s linear infinite; margin: 40px auto; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .badge-admin { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--red); background: var(--red-soft); padding: 3px 8px; border-radius: 20px; }
+  .jday { border: 0.5px solid var(--line); border-radius: var(--radius); margin-bottom: 10px; background: var(--paper-2); overflow: hidden; }
+  .jday.cur { border-color: var(--red); box-shadow: 0 0 0 2px rgba(57,255,136,0.10); }
+  .jhead { display: flex; align-items: center; gap: 10px; padding: 13px 14px; cursor: pointer; user-select: none; }
+  .jhead .jl { flex: 1; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .curdot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); box-shadow: 0 0 8px var(--red); flex-shrink: 0; }
+  .chip { font-size: 10px; font-weight: 600; padding: 4px 9px; border-radius: 20px; white-space: nowrap; }
+  .c-open { background: rgba(57,255,136,0.14); color: var(--red); }
+  .c-locked { background: rgba(255,138,138,0.14); color: #FF8A8A; }
+  .c-played { background: rgba(124,224,176,0.12); color: var(--gold); }
+  .jbody { padding: 2px 14px 14px; border-top: 0.5px solid var(--line-soft); }
+  .rmatch { padding: 11px 2px; border-bottom: 0.5px solid var(--line-soft); }
+  .rmatch:last-of-type { border-bottom: none; }
+  .rteams { font-size: 14px; } .rteams b { color: var(--red); }
+  .rmine { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; align-items: center; gap: 6px; }
+  .ptag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 12px; }
+  .ptag.exact { background: rgba(57,255,136,0.16); color: var(--red); }
+  .ptag.part { background: rgba(124,224,176,0.14); color: var(--gold); }
+  .ptag.zero { background: var(--cream); color: var(--muted); }
+  .allpreds { overflow-x: auto; margin-top: 10px; border: 0.5px solid var(--line); border-radius: 10px; }
+  .allpreds table { border-collapse: collapse; width: 100%; font-size: 11px; }
+  .allpreds th { padding: 7px 8px; background: var(--cream); color: var(--muted); font-weight: 600; text-align: center; font-size: 9px; line-height: 1.3; }
+  .allpreds td { padding: 6px 8px; text-align: center; border-top: 0.5px solid var(--line-soft); }
+  .allpreds td.pn { text-align: left; font-weight: 500; white-space: nowrap; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+  .allpreds td.pe { color: var(--red); font-weight: 700; }
+  .allpreds td.pp { color: var(--gold); font-weight: 600; }
+  .allpreds td.pz { color: var(--muted-2); }
 </style>
 </head>
 <body>
@@ -245,6 +271,10 @@ function dayLabelFrom(dateStr){ if(!dateStr) return 'Fecha'; const d=new Date(da
   return DIAS[d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1); }
 function fmtCutoff(t){ const d=new Date(t);
   return DIAS[d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
+function isoToLocalDate(iso){ if(!iso)return''; const d=new Date(iso); const p=n=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); }
+function isoToLocalTime(iso){ if(!iso)return''; const d=new Date(iso); const p=n=>String(n).padStart(2,'0');
+  return p(d.getHours())+':'+p(d.getMinutes()); }
 
 // ─── Puntos ───
 function pointsFor(pred, m, rules){
@@ -327,11 +357,12 @@ function render(){
     case 'created': html=viewCreated(); break;
     case 'access': html=viewAccess(); break;
     case 'set-pin': html=viewSetPin(); break;
-    case 'dashboard': html=viewDashboard(); break;
+    case 'dashboard': html=(S.role==='admin')?viewDashboard():viewPlayerHome(); break;
     case 'predict': html=viewPredict(); break;
     case 'results': html=viewResults(); break;
     case 'players-admin': html=viewPlayersAdmin(); break;
     case 'rules-view': html=viewRulesView(); break;
+    case 'schedule': html=viewSchedule(); break;
     case 'table': html=viewTable(); break;
   }
   app.innerHTML=html;
@@ -553,6 +584,98 @@ function viewSetPin(){
   </div>`;
 }
 
+// ─── Home del jugador: fechas del torneo ───
+function jornadas(q){
+  const groups=[]; const idx={};
+  q.matches.forEach(m=>{ const k=m.day_label||''; if(!(k in idx)){idx[k]=groups.length; groups.push({label:k,matches:[]});} groups[idx[k]].matches.push(m); });
+  return groups;
+}
+function abbr(s){ s=String(s).trim(); return s.length<=8?s:s.slice(0,7)+'…'; }
+
+function viewPlayerHome(){
+  const q=S.quiniela, me=S.me, now=Date.now();
+  const groups=jornadas(q);
+  const cutoff={}; q.matches.forEach(m=>{ if(!m.kickoff)return; const t=new Date(m.kickoff).getTime()-3600000;
+    const k=m.day_label||''; if(!(k in cutoff)||t<cutoff[k]) cutoff[k]=t; });
+  const myPred={}; q.predictions.filter(p=>p.player_id===me.id).forEach(p=>myPred[p.match_id]=p);
+  let currentIdx=groups.findIndex(g=>g.matches.some(m=>m.result_h==null));
+  if(currentIdx<0) currentIdx=groups.length-1;
+  if(S.openDay==null) S.openDay=currentIdx;
+
+  const gHtml=groups.map((g,gi)=>{
+    const co=(g.label in cutoff)?cutoff[g.label]:null;
+    const played=g.matches.length&&g.matches.every(m=>m.result_h!=null);
+    const locked=co!=null&&now>=co;
+    const open=S.openDay===gi;
+    let myPts=0; g.matches.forEach(m=>{const pts=pointsFor(myPred[m.id],m,q.rules); if(pts!=null)myPts+=pts;});
+    let chip,chipCls;
+    if(played){chip=`Jugado · +${myPts} pts`;chipCls='c-played';}
+    else if(locked){chip='🔒 Cerrado';chipCls='c-locked';}
+    else if(co!=null){chip='Hasta '+fmtCutoff(co);chipCls='c-open';}
+    else {chip='Abierto';chipCls='c-open';}
+    const isCur=gi===currentIdx;
+
+    const rows=g.matches.map(m=>{
+      const pr=myPred[m.id];
+      if(m.result_h!=null){
+        const pts=pointsFor(pr,m,q.rules);
+        const ptsTag=pr?(pts===q.rules.exact?`<span class="ptag exact">+${pts}</span>`:pts>0?`<span class="ptag part">+${pts}</span>`:`<span class="ptag zero">0</span>`):`<span class="ptag zero">—</span>`;
+        return `<div class="rmatch"><div class="rteams">${esc(m.home)} <b>${m.result_h}–${m.result_a}</b> ${esc(m.away)}</div>
+          <div class="rmine">Tu pronóstico: ${pr?`${pr.pred_h}-${pr.pred_a}`:'no cargaste'} ${ptsTag}</div></div>`;
+      }
+      if(locked){
+        return `<div class="rmatch"><div class="rteams">${esc(m.home)} <span style="color:var(--muted-2)">vs</span> ${esc(m.away)}</div>
+          <div class="rmine"><i class="ti ti-lock"></i> Tu pronóstico: ${pr?`${pr.pred_h}-${pr.pred_a}`:'sin cargar'}</div></div>`;
+      }
+      return `<div class="match"><span class="team">${esc(m.home)}</span>
+        <input class="score-in" inputmode="numeric" maxlength="2" data-pred="${m.id}" data-gday="${gi}" data-side="h" value="${pr?pr.pred_h:''}">
+        <span class="dash">–</span>
+        <input class="score-in" inputmode="numeric" maxlength="2" data-pred="${m.id}" data-gday="${gi}" data-side="a" value="${pr?pr.pred_a:''}">
+        <span class="team away">${esc(m.away)}</span></div>`;
+    }).join('');
+
+    const canSeeAll=locked||g.matches.some(m=>m.result_h!=null);
+    const showAll=S.showAllPreds===gi;
+    let allTable='';
+    if(canSeeAll&&showAll){
+      const head=g.matches.map(m=>`<th>${esc(abbr(m.home))}<br>${esc(abbr(m.away))}</th>`).join('');
+      const body=q.players.map(pl=>{
+        const cells=g.matches.map(m=>{
+          const pp=q.predictions.find(x=>x.player_id===pl.id&&x.match_id===m.id);
+          if(!pp) return '<td class="pz">—</td>';
+          const pts=pointsFor(pp,m,q.rules);
+          const cls=pts==null?'':pts===q.rules.exact?'pe':pts>0?'pp':'pz';
+          return `<td class="${cls}">${pp.pred_h}-${pp.pred_a}</td>`;
+        }).join('');
+        return `<tr><td class="pn">${esc(pl.name)}</td>${cells}</tr>`;
+      }).join('');
+      allTable=`<div class="allpreds"><table><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+    }
+    const saveBtn=(!locked&&!played)?`<button class="btn small" data-action="save-day" data-day="${gi}" style="width:100%;margin-top:10px;"><i class="ti ti-check"></i> Guardar esta fecha</button>`:'';
+    const allBtn=canSeeAll?`<button class="btn ghost small" data-toggle-all="${gi}" style="width:100%;margin-top:8px;"><i class="ti ti-users"></i> ${showAll?'Ocultar':'Ver'} pronósticos de todos</button>`:'';
+
+    return `<div class="jday ${isCur?'cur':''}">
+      <div class="jhead" data-toggle-day="${gi}">
+        <div class="jl">${isCur?'<span class="curdot"></span>':''}${esc(g.label||'Partidos')}</div>
+        <span class="chip ${chipCls}">${chip}</span>
+        <i class="ti ti-chevron-${open?'up':'down'}" style="color:var(--muted-2)"></i></div>
+      ${open?`<div class="jbody">${rows}${saveBtn}${allBtn}${allTable}</div>`:''}
+    </div>`;
+  }).join('');
+
+  return topbar()+`<div class="screen">
+    <div class="pick sel" style="cursor:default;margin-bottom:14px;">
+      <div class="ico" style="background:${q.tournament.color}"><i class="ti ${q.tournament.icon}"></i></div>
+      <div class="body"><div class="nm">${esc(q.name)}</div><div class="meta">${esc(q.tournament.name)}</div></div>
+      <span class="badge-admin"><i class="ti ti-user"></i> ${esc(me.name)}</span></div>
+    <div style="display:flex;gap:8px;margin-bottom:20px;">
+      <button class="btn ghost small" data-go="rules-view" style="flex:1;"><i class="ti ti-book"></i> Las reglas</button>
+      <button class="btn ghost small" data-go="table" style="flex:1;"><i class="ti ti-trophy"></i> La tabla</button></div>
+    <div class="eyebrow">Fechas del torneo</div>
+    ${gHtml}
+  </div>`;
+}
+
 // ─── Dashboard (según rol) ───
 function viewDashboard(){
   const q=S.quiniela; const hasR=anyResults(q); const admin=S.role==='admin';
@@ -570,6 +693,10 @@ function viewDashboard(){
     ${admin?`<div class="pick" data-go="results">
       <div class="ico" style="background:var(--red);color:#06160D"><i class="ti ti-clipboard-check"></i></div>
       <div class="body"><div class="nm">Cargar resultados</div><div class="meta">Ingresá lo que pasó en la cancha</div></div>
+      <i class="ti ti-chevron-right chk off"></i></div>
+      <div class="pick" data-go="schedule">
+      <div class="ico" style="background:#1F4030;color:var(--red)"><i class="ti ti-calendar-time"></i></div>
+      <div class="body"><div class="nm">Fechas y horarios</div><div class="meta">El cierre de pronósticos depende de esto</div></div>
       <i class="ti ti-chevron-right chk off"></i></div>
       <div class="pick" data-go="players-admin">
       <div class="ico" style="background:#1F4030;color:var(--red)"><i class="ti ti-users"></i></div>
@@ -634,6 +761,27 @@ function viewResults(){
     <div class="subtitle">Cargá lo que pasó en la cancha. La tabla se arma sola.</div>
     <div class="card" style="margin-top:18px;padding:4px 14px;">${rows}</div>
     <div class="fab-row"><button class="btn" data-action="save-results"><i class="ti ti-check"></i> Guardar resultados</button></div>
+  </div>`;
+}
+
+// ─── Fechas y horarios (admin) ───
+function viewSchedule(){
+  const q=S.quiniela; let lastDay=null;
+  const rows=q.matches.map(m=>{
+    let hdr=''; if(m.day_label!==lastDay){lastDay=m.day_label;
+      hdr=`<div class="match daylabel">${esc(m.day_label||'Sin jornada')}</div>`;}
+    return hdr+`<div style="padding:11px 2px;border-bottom:0.5px solid var(--line-soft);">
+      <div style="font-size:13px;margin-bottom:7px;">${esc(m.home)} <span style="color:var(--muted-2)">vs</span> ${esc(m.away)}</div>
+      <div style="display:flex;gap:8px;">
+        <input class="input" type="date" data-sch="${m.id}" data-f="d" value="${isoToLocalDate(m.kickoff)}" style="flex:1.3;height:40px;color-scheme:dark;">
+        <input class="input" type="time" data-sch="${m.id}" data-f="t" value="${isoToLocalTime(m.kickoff)}" style="flex:1;height:40px;color-scheme:dark;"></div>
+    </div>`;
+  }).join('');
+  return topbar('dashboard')+`<div class="screen">
+    <h2 class="title">Fechas y horarios</h2>
+    <div class="subtitle">Con fecha y hora, los pronósticos de cada jornada se cierran solos una hora antes del primer partido, y ahí se hacen visibles los pronósticos de todos.</div>
+    <div class="card" style="margin-top:18px;padding:4px 14px;">${rows}</div>
+    <div class="fab-row"><button class="btn" data-action="save-schedule"><i class="ti ti-check"></i> Guardar horarios</button></div>
   </div>`;
 }
 
@@ -724,6 +872,8 @@ function attach(){
   document.querySelectorAll('[data-copy-link]').forEach(el=>el.onclick=()=>copyText(el.dataset.copyLink,'Link copiado'));
   document.querySelectorAll('[data-access-player]').forEach(el=>el.onclick=()=>{S.me=S.quiniela.players.find(p=>p.id===el.dataset.accessPlayer);S.role='player';S.pinTarget='player';go('set-pin');});
   document.querySelectorAll('[data-access-admin]').forEach(el=>el.onclick=()=>{S.role='admin';S.pinTarget='admin';go('set-pin');});
+  document.querySelectorAll('[data-toggle-day]').forEach(el=>el.onclick=()=>{const gi=parseInt(el.dataset.toggleDay);S.openDay=(S.openDay===gi?-1:gi);S.showAllPreds=null;render();});
+  document.querySelectorAll('[data-toggle-all]').forEach(el=>el.onclick=()=>{const gi=parseInt(el.dataset.toggleAll);S.showAllPreds=(S.showAllPreds===gi?null:gi);render();});
 
   const pn=document.getElementById('player-name');
   if(pn) pn.onkeydown=e=>{if(e.key==='Enter')action('add-player');};
@@ -777,6 +927,25 @@ async function action(a,el){
         if(d2){d2.value=dt; if(t2)t2.value=tm; document.getElementById('cm-home').focus();}},60); break; }
     case 'custom-next': S.draft.customName=document.getElementById('custom-name').value;
       if(S.draft.customName.trim()&&S.draft.customMatches.length) go('create-rules'); break;
+    case 'save-day':{ const gi=el.dataset.day; const me2=S.me; const byM={}; const rows=[];
+      document.querySelectorAll(`[data-pred][data-gday="${gi}"]:not([disabled])`).forEach(inp=>{
+        const mi=inp.dataset.pred,side=inp.dataset.side;
+        if(inp.value!==''){byM[mi]=byM[mi]||{}; byM[mi][side]=parseInt(inp.value);} });
+      Object.keys(byM).forEach(mi=>{const v=byM[mi]; if(v.h!=null&&v.a!=null) rows.push({quiniela_id:q.id,player_id:me2.id,match_id:mi,pred_h:v.h,pred_a:v.a});});
+      if(rows.length){const {error}=await db.from('predictions').upsert(rows,{onConflict:'player_id,match_id'});
+        if(error){console.error(error);toast('Error al guardar',true);return;}}
+      const od=S.openDay; S.quiniela=await loadQuiniela(q.code); S.me=S.quiniela.players.find(p=>p.id===me2.id); S.openDay=od;
+      toast('Pronósticos guardados'); render(); break; }
+    case 'save-schedule':{ toast('Guardando…');
+      const byId={};
+      document.querySelectorAll('[data-sch]').forEach(inp=>{ const id=inp.dataset.sch;
+        byId[id]=byId[id]||{}; byId[id][inp.dataset.f]=inp.value; });
+      for(const id of Object.keys(byId)){ const v=byId[id];
+        const kick=(v.d&&v.t)?new Date(v.d+'T'+v.t).toISOString():null;
+        const upd={kickoff:kick}; if(v.d) upd.day_label=dayLabelFrom(v.d);
+        const {error}=await db.from('matches').update(upd).eq('id',id);
+        if(error){console.error(error);toast('Error al guardar',true);return;} }
+      S.quiniela=await loadQuiniela(q.code); toast('Horarios guardados'); go('dashboard'); break; }
     case 'save-rules-text':{ const v=document.getElementById('rules-edit').value;
       const {error}=await db.from('quinielas').update({rules_text:v}).eq('id',q.id);
       if(error){toast('Error al guardar',true);return;} q.rules_text=v; toast('Reglas guardadas'); go('dashboard'); break; }
@@ -804,9 +973,9 @@ async function action(a,el){
           if(pin===me.pin){ toast('Ese es tu PIN temporal. Elegí uno nuevo.',true); return; }
           const {error}=await db.from('players').update({pin,pin_changed:true}).eq('id',me.id);
           if(error){toast('Error al guardar',true);return;}
-          me.pin=pin; me.pin_changed=true; toast('¡PIN guardado!'); go('dashboard');
+          me.pin=pin; me.pin_changed=true; S.openDay=null; toast('¡PIN guardado!'); go('dashboard');
         } else {
-          if(pin===me.pin){ go('dashboard'); } else toast('PIN incorrecto',true);
+          if(pin===me.pin){ S.openDay=null; go('dashboard'); } else toast('PIN incorrecto',true);
         }
       } break; }
     case 'save-predictions':{
