@@ -240,6 +240,11 @@ function toast(m,err){ const t=document.getElementById('toast'); t.className='to
 function copyText(t,m){ navigator.clipboard?.writeText(t).then(()=>toast(m||"Copiado")).catch(()=>toast(m||"Copiado")); }
 function appUrl(){ return location.origin + location.pathname; }
 function quinielaLink(code){ return appUrl() + "?q=" + code; }
+const DIAS=['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'];
+function dayLabelFrom(dateStr){ if(!dateStr) return 'Fecha'; const d=new Date(dateStr+'T12:00');
+  return DIAS[d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1); }
+function fmtCutoff(t){ const d=new Date(t);
+  return DIAS[d.getDay()]+' '+d.getDate()+'/'+(d.getMonth()+1)+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); }
 
 // ─── Puntos ───
 function pointsFor(pred, m, rules){
@@ -287,7 +292,7 @@ async function createQuinielaInDB(draft){
   const code = genCode();
   const { data: q, error } = await db.from('quinielas').insert({
     code, name: draft.name || ('Polla '+tour.name), tournament: tour,
-    rules: draft.rules, pack: draft.pack, admin_pin: draft.adminPin
+    rules: draft.rules, pack: draft.pack, admin_pin: draft.adminPin, rules_text: draft.rulesText||' ' 
   }).select().single();
   if(error){ console.error(error); toast('Error al crear la quiniela', true); return null; }
 
@@ -299,7 +304,7 @@ async function createQuinielaInDB(draft){
   const srcMatches = draft.tournamentKey==='custom'
     ? draft.customMatches
     : PRELOADED[draft.tournamentKey].matches;
-  const matchesRows = srcMatches.map((m,i)=>({ quiniela_id:q.id, day_label:m.day, home:m.home, away:m.away, position:i }));
+  const matchesRows = srcMatches.map((m,i)=>({ quiniela_id:q.id, day_label:m.day, home:m.home, away:m.away, position:i, kickoff:m.kickoff||null }));
   await db.from('matches').insert(matchesRows);
 
   return code;
@@ -326,6 +331,7 @@ function render(){
     case 'predict': html=viewPredict(); break;
     case 'results': html=viewResults(); break;
     case 'players-admin': html=viewPlayersAdmin(); break;
+    case 'rules-view': html=viewRulesView(); break;
     case 'table': html=viewTable(); break;
   }
   app.innerHTML=html;
@@ -384,7 +390,7 @@ function viewCreateTournament(){
 function viewCreateCustom(){
   const d=S.draft;
   const rows=d.customMatches.map((m,i)=>`<div class="prow rise-item" style="animation-delay:${i*0.05}s">
-    <span style="font-size:11px;color:var(--muted-2);min-width:64px;">${esc(m.day||'—')}</span>
+    <span style="font-size:11px;color:var(--muted-2);min-width:84px;">${esc(m.day||'—')}${m.time?' '+m.time:''}</span>
     <span style="flex:1;font-size:14px;">${esc(m.home)} <span style="color:var(--muted-2)">vs</span> ${esc(m.away)}</span>
     <button class="icon-btn" data-del-cmatch="${i}"><i class="ti ti-x"></i></button></div>`).join('');
   return topbar('create-tournament','Paso 1 de 4')+`<div class="screen">
@@ -394,7 +400,9 @@ function viewCreateCustom(){
       <input class="input" id="custom-name" placeholder="Ej: Pichanga del barrio 2026" value="${esc(d.customName)}" autocomplete="off"></label>
     <div class="eyebrow">Agregar partido</div>
     <div class="card" style="padding:14px;">
-      <input class="input" id="cm-day" placeholder="Fecha o jornada (ej: Sáb 20/7 o Fecha 1)" style="margin-bottom:8px;" autocomplete="off">
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input class="input" type="date" id="cm-date" style="flex:1.3;color-scheme:dark;">
+        <input class="input" type="time" id="cm-time" style="flex:1;color-scheme:dark;"></div>
       <div style="display:flex;gap:8px;align-items:center;">
         <input class="input" id="cm-home" placeholder="Equipo local" style="flex:1;" autocomplete="off">
         <span style="color:var(--muted-2);font-size:13px;">vs</span>
@@ -431,6 +439,8 @@ function viewCreateRules(){
       return `<div class="pick ${sel?'sel':''}" data-pick-pack="${k}" style="margin-bottom:8px;">
         <div class="body"><div class="nm">${p.name} ${p.pepper}</div><div class="meta">${p.desc}</div></div>
         <i class="ti ${sel?'ti-circle-check':'ti-circle'} chk ${sel?'':'off'}"></i></div>`;}).join('')}</div>
+    <div class="eyebrow" style="margin-top:24px;">Reglas de la casa (opcional)</div>
+    <textarea class="input" id="rules-text" placeholder="Premios, castigos y acuerdos del grupo. Ej: El campeón se lleva el asado. El último paga la primera ronda." style="height:auto;min-height:110px;padding:12px 14px;resize:vertical;line-height:1.5;">${esc(d.rulesText)}</textarea>
     <div class="fab-row"><button class="btn" data-action="rules-next">Seguir con los jugadores <i class="ti ti-arrow-right"></i></button></div>
   </div>`;
 }
@@ -565,6 +575,10 @@ function viewDashboard(){
       <div class="ico" style="background:#1F4030;color:var(--red)"><i class="ti ti-users"></i></div>
       <div class="body"><div class="nm">Jugadores y PIN</div><div class="meta">Ver el link y los accesos</div></div>
       <i class="ti ti-chevron-right chk off"></i></div>`:''}
+    <div class="pick" data-go="rules-view">
+      <div class="ico" style="background:#1F4030;color:var(--red)"><i class="ti ti-book"></i></div>
+      <div class="body"><div class="nm">Las reglas de la casa</div><div class="meta">${q.rules_text&&q.rules_text.trim()?'Premios, castigos y acuerdos':'Sin reglas escritas aún'}</div></div>
+      <i class="ti ti-chevron-right chk off"></i></div>
     <div class="pick" data-go="table">
       <div class="ico" style="background:var(--green);color:#06160D"><i class="ti ti-trophy"></i></div>
       <div class="body"><div class="nm">Ver la tabla</div><div class="meta">${hasR?'Posiciones y titulares':'Todavía sin resultados'}</div></div>
@@ -576,10 +590,17 @@ function viewDashboard(){
 function viewPredict(){
   const q=S.quiniela; const me=S.me;
   const myPreds={}; q.predictions.filter(p=>p.player_id===me.id).forEach(p=>myPreds[p.match_id]=p);
+  const now=Date.now(); const cutoffByDay={};
+  q.matches.forEach(m=>{ if(!m.kickoff) return; const t=new Date(m.kickoff).getTime()-3600000;
+    const k=m.day_label||''; if(!(k in cutoffByDay)||t<cutoffByDay[k]) cutoffByDay[k]=t; });
   let lastDay=null;
   const rows=q.matches.map(m=>{
-    let hdr=''; if(m.day_label!==lastDay){lastDay=m.day_label; hdr=`<div class="match daylabel">${esc(m.day_label||'')}</div>`;}
-    const p=myPreds[m.id]; const locked=m.result_h!=null;
+    let hdr=''; if(m.day_label!==lastDay){lastDay=m.day_label;
+      const co=cutoffByDay[m.day_label||''];
+      let tag=''; if(co!=null){ tag = now>=co ? ' · 🔒 pronósticos cerrados' : ' · abierto hasta '+fmtCutoff(co); }
+      hdr=`<div class="match daylabel">${esc(m.day_label||'')}${tag}</div>`;}
+    const co2=cutoffByDay[m.day_label||''];
+    const p=myPreds[m.id]; const locked=m.result_h!=null || (co2!=null && now>=co2);
     return hdr+`<div class="match">
       <span class="team">${esc(m.home)}</span>
       <input class="score-in" inputmode="numeric" maxlength="2" data-pred="${m.id}" data-side="h" value="${p?p.pred_h:''}" ${locked?'disabled':''}>
@@ -633,6 +654,20 @@ function viewPlayersAdmin(){
     <button class="btn ghost small" data-action="share-all" style="width:100%;margin-top:4px;"><i class="ti ti-brand-whatsapp"></i> Copiar link + PIN pendientes</button>
     <div class="eyebrow" style="margin-top:24px;">Jugadores</div>
     <div class="card" style="padding:4px 14px;">${rows}</div>
+  </div>`;
+}
+
+// ─── Las reglas de la casa ───
+function viewRulesView(){
+  const q=S.quiniela; const admin=S.role==='admin';
+  const body = admin
+    ? `<textarea class="input" id="rules-edit" style="height:auto;min-height:170px;padding:12px 14px;resize:vertical;line-height:1.5;margin-top:18px;" placeholder="Premios, castigos, acuerdos del grupo…">${esc(q.rules_text||'')}</textarea>
+       <div class="fab-row"><button class="btn" data-action="save-rules-text"><i class="ti ti-check"></i> Guardar reglas</button></div>`
+    : `<div class="card" style="margin-top:18px;white-space:pre-wrap;font-size:14px;line-height:1.6;">${q.rules_text&&q.rules_text.trim()?esc(q.rules_text):'<span style="color:var(--muted)">El admin todavía no escribió las reglas.</span>'}</div>`;
+  return topbar('dashboard')+`<div class="screen">
+    <h2 class="title">Las reglas de la casa</h2>
+    <div class="subtitle">Puntos: resultado exacto ${q.rules.exact} · acertar ganador ${q.rules.winner}</div>
+    ${body}
   </div>`;
 }
 
@@ -693,6 +728,8 @@ function attach(){
   const pn=document.getElementById('player-name');
   if(pn) pn.onkeydown=e=>{if(e.key==='Enter')action('add-player');};
 
+  const rt=document.getElementById('rules-text');
+  if(rt) rt.oninput=()=>{S.draft.rulesText=rt.value;};
   const cn=document.getElementById('custom-name');
   if(cn) cn.oninput=()=>{S.draft.customName=cn.value; const b=document.querySelector('[data-action="custom-next"]'); if(b) b.disabled=!(cn.value.trim()&&S.draft.customMatches.length);};
   const ca=document.getElementById('cm-away');
@@ -720,7 +757,7 @@ async function action(a,el){
   const q=S.quiniela;
   switch(a){
     case 'new-quiniela':
-      S.draft={name:'',tournamentKey:null,rules:{exact:3,winner:1},pack:'clasico',players:[],adminPin:'',customName:'',customMatches:[]};
+      S.draft={name:'',tournamentKey:null,rules:{exact:3,winner:1},pack:'clasico',players:[],adminPin:'',customName:'',customMatches:[],rulesText:''};
       go('create-tournament'); break;
     case 'tournament-next': if(!S.draft.tournamentKey) break; go(S.draft.tournamentKey==='custom'?'create-custom':'create-rules'); break;
     case 'rules-next': go('create-players'); break;
@@ -728,15 +765,21 @@ async function action(a,el){
       if(!nm){toast('Escribí un nombre',true);return;} S.draft.players.push({name:nm,pin:genPin()}); render();
       setTimeout(()=>{const n=document.getElementById('player-name');if(n)n.focus();},50); break; }
     case 'players-next': if(S.draft.players.length) go('create-admin'); break;
-    case 'add-custom-match':{ const day=document.getElementById('cm-day').value.trim();
+    case 'add-custom-match':{ const dt=document.getElementById('cm-date').value;
+      const tm=document.getElementById('cm-time').value;
       const h=document.getElementById('cm-home').value.trim(); const aw=document.getElementById('cm-away').value.trim();
       if(!h||!aw){toast('Poné los dos equipos',true);return;}
+      if(!dt){toast('Elegí la fecha del partido',true);return;}
       S.draft.customName=document.getElementById('custom-name').value;
-      S.draft.customMatches.push({day:day||'Fecha 1',home:h,away:aw}); render();
-      setTimeout(()=>{const d2=document.getElementById('cm-day');if(d2){document.getElementById('cm-home').focus();
-        d2.value=day;}},60); break; }
+      const kickoff=tm?new Date(dt+'T'+tm).toISOString():null;
+      S.draft.customMatches.push({day:dayLabelFrom(dt),home:h,away:aw,kickoff,time:tm||''}); render();
+      setTimeout(()=>{const d2=document.getElementById('cm-date');const t2=document.getElementById('cm-time');
+        if(d2){d2.value=dt; if(t2)t2.value=tm; document.getElementById('cm-home').focus();}},60); break; }
     case 'custom-next': S.draft.customName=document.getElementById('custom-name').value;
       if(S.draft.customName.trim()&&S.draft.customMatches.length) go('create-rules'); break;
+    case 'save-rules-text':{ const v=document.getElementById('rules-edit').value;
+      const {error}=await db.from('quinielas').update({rules_text:v}).eq('id',q.id);
+      if(error){toast('Error al guardar',true);return;} q.rules_text=v; toast('Reglas guardadas'); go('dashboard'); break; }
     case 'finish-create':{ const pin=readPin('[data-apin]');
       if(pin.length!==4){toast('Poné un PIN de 4 dígitos',true);return;}
       S.draft.adminPin=pin; toast('Creando…');
@@ -768,7 +811,7 @@ async function action(a,el){
       } break; }
     case 'save-predictions':{
       const me=S.me; const byMatch={};
-      document.querySelectorAll('[data-pred]').forEach(inp=>{ const mi=inp.dataset.pred,side=inp.dataset.side;
+      document.querySelectorAll('[data-pred]:not([disabled])').forEach(inp=>{ const mi=inp.dataset.pred,side=inp.dataset.side;
         if(inp.value!==''){ byMatch[mi]=byMatch[mi]||{}; byMatch[mi][side]=parseInt(inp.value); } });
       const rows=[];
       Object.keys(byMatch).forEach(mi=>{ const v=byMatch[mi]; if(v.h!=null&&v.a!=null) rows.push({quiniela_id:q.id,player_id:me.id,match_id:mi,pred_h:v.h,pred_a:v.a}); });
