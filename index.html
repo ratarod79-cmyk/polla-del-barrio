@@ -7,7 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/tabler-icons/3.7.0/tabler-icons.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.7.0/dist/tabler-icons.min.css">
 <style>
   :root {
     --paper: #0A1F14; --paper-2: #0F2A1C; --line: #1F4030; --line-soft: #16301F;
@@ -71,7 +71,11 @@
   }
   .pick:hover { border-color: var(--muted-2); }
   .pick:active { transform: scale(0.99); }
-  .pick.sel { border: 1.5px solid var(--red); background: rgba(57,255,136,0.06); }
+  .pick.sel { border: 1.5px solid var(--red); background: rgba(57,255,136,0.12); box-shadow: 0 0 0 3px rgba(57,255,136,0.10), 0 4px 20px rgba(57,255,136,0.12); }
+  .pick.sel .nm { color: var(--red); }
+  .pick.sel .chk { font-size: 26px; }
+  .pick.dim { opacity: 0.4; }
+  .pick.dim:hover { opacity: 0.75; }
   .pick .ico { width: 40px; height: 40px; border-radius: 9px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 20px; color: #fff; }
   .pick .body { flex: 1; min-width: 0; }
   .pick .body .nm { font-size: 14px; font-weight: 500; color: var(--ink); }
@@ -129,11 +133,12 @@
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .toast.err { background: #FF8A8A; }
   .stepper { display: flex; align-items: center; gap: 8px; }
-  .stepper button { width: 30px; height: 30px; border-radius: 7px; border: 0.5px solid var(--line); background: var(--paper-2); cursor: pointer; font-size: 16px; color: var(--ink-2); display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
+  .stepper button { width: 40px; height: 40px; border-radius: 10px; border: 0.5px solid var(--line); background: var(--paper-2); cursor: pointer; font-size: 20px; color: var(--ink-2); display: flex; align-items: center; justify-content: center; transition: all 0.15s; }
   .stepper button:hover { border-color: var(--red); color: var(--red); }
   .stepper button.plus { background: var(--red); border-color: var(--red); color: #06160D; }
   .stepper button.plus:hover { background: #5BFF9D; border-color: #5BFF9D; }
-  .stepper .val { min-width: 22px; text-align: center; font-size: 17px; font-weight: 500; }
+  .stepper .val { min-width: 56px; text-align: center; font-size: 18px; font-weight: 600; background: var(--paper-2); border: 0.5px solid var(--line); border-radius: 10px; padding: 8px 0; }
+  .stepper .val small { display: block; font-size: 9px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
   .rule-row { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 0.5px solid var(--line-soft); }
   .rule-row:last-child { border-bottom: none; }
   .rule-row .rico { font-size: 19px; flex-shrink: 0; }
@@ -277,7 +282,7 @@ async function loadQuiniela(code){
 
 async function createQuinielaInDB(draft){
   const tour = draft.tournamentKey==='custom'
-    ? {name:'Torneo propio', icon:'ti-ball-football', color:'#1F4030', meta:'Tu torneo'}
+    ? {name:draft.customName||'Torneo propio', icon:'ti-ball-football', color:'#1F4030', meta:(draft.customMatches.length+' partidos')}
     : {name:PRELOADED[draft.tournamentKey].name, icon:PRELOADED[draft.tournamentKey].icon, color:PRELOADED[draft.tournamentKey].color, meta:PRELOADED[draft.tournamentKey].meta};
   const code = genCode();
   const { data: q, error } = await db.from('quinielas').insert({
@@ -292,7 +297,7 @@ async function createQuinielaInDB(draft){
 
   // matches
   const srcMatches = draft.tournamentKey==='custom'
-    ? [{day:'Fecha 1',home:'Equipo A',away:'Equipo B'}]
+    ? draft.customMatches
     : PRELOADED[draft.tournamentKey].matches;
   const matchesRows = srcMatches.map((m,i)=>({ quiniela_id:q.id, day_label:m.day, home:m.home, away:m.away, position:i }));
   await db.from('matches').insert(matchesRows);
@@ -310,6 +315,7 @@ function render(){
     case 'loading': html=`<div class="spinner"></div>`; break;
     case 'landing': html=viewLanding(); break;
     case 'create-tournament': html=viewCreateTournament(); break;
+    case 'create-custom': html=viewCreateCustom(); break;
     case 'create-rules': html=viewCreateRules(); break;
     case 'create-players': html=viewCreatePlayers(); break;
     case 'create-admin': html=viewCreateAdmin(); break;
@@ -352,43 +358,72 @@ function viewLanding(){
 // ─── Crear: torneo ───
 function viewCreateTournament(){
   const d=S.draft;
+  const anySel=!!d.tournamentKey;
   const picks=Object.keys(PRELOADED).map(k=>{ const t=PRELOADED[k]; const sel=d.tournamentKey===k;
-    return `<div class="pick ${sel?'sel':''}" data-pick-tournament="${k}">
+    return `<div class="pick ${sel?'sel':(anySel?'dim':'')}" data-pick-tournament="${k}">
       <div class="ico" style="background:${t.color}"><i class="ti ${t.icon}"></i></div>
       <div class="body"><div class="nm">${t.name}</div><div class="meta">${t.meta}</div></div>
       <i class="ti ${sel?'ti-circle-check':'ti-circle'} chk ${sel?'':'off'}"></i></div>`; }).join('');
   const cs=d.tournamentKey==='custom';
+  const dimC=anySel&&!cs?'dim':'';
   return topbar('landing','Paso 1 de 4')+`<div class="screen">
     <h2 class="title">Elegí el torneo</h2>
     <div class="subtitle">Uno ya cargado, o armá el tuyo desde cero.</div>
     <div class="eyebrow" style="margin-top:24px;">Los más jugados</div>
     ${picks}
     <div class="divider-txt"><div class="ln"></div><span>o si tenés algo tuyo</span><div class="ln"></div></div>
-    <div class="pick dashed ${cs?'sel':''}" data-pick-tournament="custom">
+    <div class="pick dashed ${cs?'sel':dimC}" data-pick-tournament="custom">
       <div class="ico"><i class="ti ti-plus"></i></div>
       <div class="body"><div class="nm">Armar torneo propio</div><div class="meta">La pichanga del barrio, tu liga, lo que sea</div></div>
       <i class="ti ${cs?'ti-circle-check':'ti-circle'} chk ${cs?'':'off'}"></i></div>
-    <div class="fab-row"><button class="btn" data-action="tournament-next" ${d.tournamentKey?'':'disabled'}>Seguir con las reglas <i class="ti ti-arrow-right"></i></button></div>
+    <div class="fab-row"><button class="btn" data-action="tournament-next" ${d.tournamentKey?'':'disabled'}>${cs?'Armar mi torneo':'Seguir con las reglas'} <i class="ti ti-arrow-right"></i></button></div>
+  </div>`;
+}
+
+// ─── Crear: torneo propio (armador) ───
+function viewCreateCustom(){
+  const d=S.draft;
+  const rows=d.customMatches.map((m,i)=>`<div class="prow rise-item" style="animation-delay:${i*0.05}s">
+    <span style="font-size:11px;color:var(--muted-2);min-width:64px;">${esc(m.day||'—')}</span>
+    <span style="flex:1;font-size:14px;">${esc(m.home)} <span style="color:var(--muted-2)">vs</span> ${esc(m.away)}</span>
+    <button class="icon-btn" data-del-cmatch="${i}"><i class="ti ti-x"></i></button></div>`).join('');
+  return topbar('create-tournament','Paso 1 de 4')+`<div class="screen">
+    <h2 class="title">Armá tu torneo</h2>
+    <div class="subtitle">Poné el nombre y cargá los partidos con su fecha.</div>
+    <label class="field" style="margin-top:20px;"><span class="lbl">Nombre del torneo</span>
+      <input class="input" id="custom-name" placeholder="Ej: Pichanga del barrio 2026" value="${esc(d.customName)}" autocomplete="off"></label>
+    <div class="eyebrow">Agregar partido</div>
+    <div class="card" style="padding:14px;">
+      <input class="input" id="cm-day" placeholder="Fecha o jornada (ej: Sáb 20/7 o Fecha 1)" style="margin-bottom:8px;" autocomplete="off">
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input class="input" id="cm-home" placeholder="Equipo local" style="flex:1;" autocomplete="off">
+        <span style="color:var(--muted-2);font-size:13px;">vs</span>
+        <input class="input" id="cm-away" placeholder="Equipo visita" style="flex:1;" autocomplete="off"></div>
+      <button class="btn ghost small" data-action="add-custom-match" style="width:100%;margin-top:10px;"><i class="ti ti-plus"></i> Agregar partido</button>
+    </div>
+    ${d.customMatches.length?`<div class="eyebrow" style="margin-top:20px;">${d.customMatches.length} partido${d.customMatches.length>1?'s':''} cargado${d.customMatches.length>1?'s':''}</div>
+    <div class="card" style="padding:4px 14px;">${rows}</div>`:''}
+    <div class="fab-row"><button class="btn" data-action="custom-next" ${(d.customName.trim()&&d.customMatches.length)?'':'disabled'}>Seguir con las reglas <i class="ti ti-arrow-right"></i></button></div>
   </div>`;
 }
 
 // ─── Crear: reglas ───
 function viewCreateRules(){
   const d=S.draft;
-  return topbar('create-tournament','Paso 2 de 4')+`<div class="screen">
+  return topbar(d.tournamentKey==='custom'?'create-custom':'create-tournament','Paso 2 de 4')+`<div class="screen">
     <h2 class="title">Las reglas de la casa</h2>
-    <div class="subtitle">${d.tournamentKey==='custom'?'Tu torneo':esc(PRELOADED[d.tournamentKey].name)}</div>
+    <div class="subtitle">${d.tournamentKey==='custom'?esc(d.customName||'Tu torneo'):esc(PRELOADED[d.tournamentKey].name)}</div>
     <div class="eyebrow" style="margin-top:24px;">Cuánto vale cada cosa</div>
     <div class="card">
       <div class="rule-row"><i class="ti ti-target rico" style="color:var(--red)"></i>
         <div class="rbody"><div class="rt">Resultado exacto</div><div class="rs">Clavó el 2-1</div></div>
         <div class="stepper"><button data-rule="exact" data-delta="-1"><i class="ti ti-minus"></i></button>
-        <span class="val" id="v-exact">${d.rules.exact}</span>
+        <span class="val"><span id="v-exact">${d.rules.exact}</span><small>puntos</small></span>
         <button class="plus" data-rule="exact" data-delta="1"><i class="ti ti-plus"></i></button></div></div>
       <div class="rule-row"><i class="ti ti-check rico" style="color:var(--green)"></i>
         <div class="rbody"><div class="rt">Le achuntó al ganador</div><div class="rs">Acertó quién gana o el empate</div></div>
         <div class="stepper"><button data-rule="winner" data-delta="-1"><i class="ti ti-minus"></i></button>
-        <span class="val" id="v-winner">${d.rules.winner}</span>
+        <span class="val"><span id="v-winner">${d.rules.winner}</span><small>punto${d.rules.winner==1?"":"s"}</small></span>
         <button class="plus" data-rule="winner" data-delta="1"><i class="ti ti-plus"></i></button></div></div>
     </div>
     <div class="eyebrow" style="margin-top:24px;">El tono de las burlas</div>
@@ -658,6 +693,12 @@ function attach(){
   const pn=document.getElementById('player-name');
   if(pn) pn.onkeydown=e=>{if(e.key==='Enter')action('add-player');};
 
+  const cn=document.getElementById('custom-name');
+  if(cn) cn.oninput=()=>{S.draft.customName=cn.value; const b=document.querySelector('[data-action="custom-next"]'); if(b) b.disabled=!(cn.value.trim()&&S.draft.customMatches.length);};
+  const ca=document.getElementById('cm-away');
+  if(ca) ca.onkeydown=e=>{if(e.key==='Enter')action('add-custom-match');};
+  document.querySelectorAll('[data-del-cmatch]').forEach(el=>el.onclick=()=>{S.draft.customMatches.splice(el.dataset.delCmatch,1);render();});
+
   // PIN boxes auto-advance
   setupPinBoxes('[data-pin]');
   setupPinBoxes('[data-apin]');
@@ -679,14 +720,23 @@ async function action(a,el){
   const q=S.quiniela;
   switch(a){
     case 'new-quiniela':
-      S.draft={name:'',tournamentKey:null,rules:{exact:3,winner:1},pack:'clasico',players:[],adminPin:''};
+      S.draft={name:'',tournamentKey:null,rules:{exact:3,winner:1},pack:'clasico',players:[],adminPin:'',customName:'',customMatches:[]};
       go('create-tournament'); break;
-    case 'tournament-next': if(S.draft.tournamentKey) go('create-rules'); break;
+    case 'tournament-next': if(!S.draft.tournamentKey) break; go(S.draft.tournamentKey==='custom'?'create-custom':'create-rules'); break;
     case 'rules-next': go('create-players'); break;
     case 'add-player':{ const inp=document.getElementById('player-name'); const nm=inp.value.trim();
       if(!nm){toast('Escribí un nombre',true);return;} S.draft.players.push({name:nm,pin:genPin()}); render();
       setTimeout(()=>{const n=document.getElementById('player-name');if(n)n.focus();},50); break; }
     case 'players-next': if(S.draft.players.length) go('create-admin'); break;
+    case 'add-custom-match':{ const day=document.getElementById('cm-day').value.trim();
+      const h=document.getElementById('cm-home').value.trim(); const aw=document.getElementById('cm-away').value.trim();
+      if(!h||!aw){toast('Poné los dos equipos',true);return;}
+      S.draft.customName=document.getElementById('custom-name').value;
+      S.draft.customMatches.push({day:day||'Fecha 1',home:h,away:aw}); render();
+      setTimeout(()=>{const d2=document.getElementById('cm-day');if(d2){document.getElementById('cm-home').focus();
+        d2.value=day;}},60); break; }
+    case 'custom-next': S.draft.customName=document.getElementById('custom-name').value;
+      if(S.draft.customName.trim()&&S.draft.customMatches.length) go('create-rules'); break;
     case 'finish-create':{ const pin=readPin('[data-apin]');
       if(pin.length!==4){toast('Poné un PIN de 4 dígitos',true);return;}
       S.draft.adminPin=pin; toast('Creando…');
